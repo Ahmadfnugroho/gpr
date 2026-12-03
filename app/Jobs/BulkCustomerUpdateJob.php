@@ -153,7 +153,8 @@ class BulkCustomerUpdateJob implements ShouldQueue
             'percentage' => $total > 0 ? round(($processed / $total) * 100, 2) : 0,
             'message' => $message,
             'timestamp' => now()->toISOString(),
-            'status' => $processed >= $total ? 'completed' : 'processing'
+            'status' => $processed >= $total ? 'completed' : 'processing',
+            'user_id' => $this->userId,
         ];
         
         $progress = array_merge($progress, $additional);

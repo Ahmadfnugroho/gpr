@@ -32,7 +32,7 @@ $app->instance('config', new Illuminate\Config\Repository([
     'app' => ['key' => 'base64:' . base64_encode(str_repeat('x', 32)), 'cipher' => 'AES-256-CBC', 'url' => 'http://localhost', 'debug' => false],
     'database' => ['default' => 'sqlite', 'connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => true]]],
     'cache' => ['default' => 'array', 'stores' => ['array' => ['driver' => 'array', 'serialize' => false]]],
-    'session' => ['driver' => 'array'],
+    'session' => ['driver' => 'array', 'path' => '/', 'domain' => null, 'secure' => false],
     'view' => ['paths' => []],
     'auth' => ['defaults' => ['guard' => 'web'], 'guards' => ['web' => ['driver' => 'session', 'provider' => 'users'], 'sanctum' => ['driver' => 'session', 'provider' => 'users']], 'providers' => ['users' => ['driver' => 'eloquent', 'model' => App\Models\User::class]]],
     'logging' => ['default' => 'null', 'channels' => ['null' => ['driver' => 'monolog', 'handler' => Monolog\Handler\NullHandler::class]]],
@@ -67,8 +67,64 @@ $test = function ($name, $run) use (&$passed, &$failed) {
 };
 
 Route::prefix('api')->group($root . '/routes/api.php');
+$apiRoutes = Route::getRoutes()->getRoutes();
 require $root . '/routes/web.php';
 $routes = Route::getRoutes();
+$test('public routes require throttling, not browser credentials', function () use ($routes, $apiRoutes) {
+    foreach ($apiRoutes as $route) {
+        if (!str_starts_with($route->uri(), 'api/')) {
+            continue;
+        }
+        $middleware = $route->gatherMiddleware();
+        check(!in_array('api_key', $middleware, true), 'Browser key still required: ' . $route->uri());
+        if (in_array('auth:sanctum', $middleware, true) || str_starts_with($route->uri(), 'api/regions/')) {
+            continue;
+        }
+        check(count(array_filter($middleware, fn ($m) => str_starts_with($m, 'throttle:'))) > 0, 'Public route missing throttle: ' . $route->uri());
+    }
+    foreach ([['GET', '/api/transactions'], ['POST', '/api/transaction']] as [$method, $path]) {
+        $middleware = $routes->match(Request::create($path, $method))->gatherMiddleware();
+        check(in_array('throttle:60,1', $middleware, true), 'Guest endpoint throttle changed');
+        check(!count(array_filter($middleware, fn ($m) => str_starts_with($m, 'auth'))), 'Guest endpoint requires authentication');
+    }
+});
+$test('customer export route precedes wildcard and controller resolves through container', function () use ($routes, $app) {
+    $export = $routes->match(Request::create('/customers/export', 'GET'));
+    check($export->getName() === 'customers.export', 'Customer export route shadowed by wildcard');
+    check($export->getControllerClass() === App\Http\Controllers\CustomerController::class, 'Wrong customer export controller');
+    check($app->make(App\Http\Controllers\CustomerController::class) instanceof App\Http\Controllers\CustomerController, 'CustomerController is not container-resolvable');
+    $stub = new class(new App\Services\CustomerImportExportService()) extends App\Http\Controllers\CustomerController {
+        public bool $called = false;
+        public function bulkAction(Request $request) { $this->called = true; return response()->json(['success' => true, 'count' => 1]); }
+    };
+    $app->instance(App\Http\Controllers\CustomerController::class, $stub);
+    try {
+        $controller = new App\Http\Controllers\BulkActionProgressController();
+        $response = (new ReflectionMethod($controller, 'processImmediately'))->invoke($controller, new Request(['action' => 'activate', 'customer_ids' => [1]]), 'fixture');
+        check($stub->called && $response->getData(true)['success'], 'Immediate processing bypassed container');
+    } finally {
+        $app->forgetInstance(App\Http\Controllers\CustomerController::class);
+    }
+});
+$test('bulk progress is isolated by owner including legacy entries', function () {
+    $user = new App\Models\User();
+    $user->id = 7;
+    auth()->setUser($user);
+    try {
+        $job = new App\Jobs\BulkCustomerUpdateJob([1], 'activate', 'owner-fixture', 7);
+        (new ReflectionMethod($job, 'updateProgress'))->invoke($job, 1, 1, 'Completed');
+        $controller = new App\Http\Controllers\BulkActionProgressController();
+        $request = new Request(['job_id' => 'owner-fixture']);
+        check($controller->getProgress($request)->getStatusCode() === 200, 'Owner cannot read progress');
+        $user->id = 8;
+        check($controller->getProgress($request)->getStatusCode() === 404, 'Other user can read progress');
+        Illuminate\Support\Facades\Cache::put('bulk_job_progress_owner-fixture', ['status' => 'completed']);
+        check($controller->getProgress($request)->getStatusCode() === 404, 'Unowned legacy progress exposed');
+    } finally {
+        auth()->forgetUser();
+        Illuminate\Support\Facades\Cache::forget('bulk_job_progress_owner-fixture');
+    }
+});
 $test('removed routes do not match', function () use ($routes) {
     foreach ([['POST', '/api/server/stop'], ['POST', '/api/sessions/test/restart'], ['POST', '/api/sessions/test/logout'], ['POST', '/api/sessions/test/start'], ['POST', '/api/sendText'], ['POST', '/api/categories'], ['POST', '/api/brands'], ['POST', '/api/products'], ['POST', '/api/sub-categories'], ['POST', '/api/check-transaction'], ['GET', '/api/google-sheet-export'], ['GET', '/auth/google/callback'], ['GET', '/sync']] as [$method, $path]) {
         try {
@@ -103,6 +159,20 @@ $test('protected routes reject guests using real authentication middleware', fun
     }
 });
 
+$test('cluster rejects authenticated non-admin before server access', function () {
+    $request = Request::create('/api/cluster/status');
+    $request->setUserResolver(fn () => new class {
+        public function hasRole($role) { return false; }
+    });
+    $service = (new ReflectionClass(App\Services\KubernetesService::class))->newInstanceWithoutConstructor();
+    try {
+        (new App\Http\Controllers\Api\ClusterStatusController())($request, $service);
+        throw new RuntimeException('Non-admin reached cluster service');
+    } catch (Symfony\Component\HttpKernel\Exception\HttpException $e) {
+        check($e->getStatusCode() === 403, 'Expected forbidden');
+    }
+});
+
 if (!extension_loaded('pdo_sqlite')) {
     echo "BLOCKED: pdo_sqlite missing; database tests not executed\n";
     exit(2);
@@ -115,6 +185,92 @@ Schema::create('transactions', function (Blueprint $t) {
     $t->integer('duration')->nullable(); $t->text('note')->nullable(); $t->integer('grand_total')->nullable(); $t->timestamps();
 });
 Schema::create('detail_transactions', function (Blueprint $t) { $t->id(); $t->unsignedBigInteger('transaction_id'); $t->unsignedBigInteger('product_id')->nullable(); $t->unsignedBigInteger('bundling_id')->nullable(); $t->integer('quantity'); });
+$test('bulk policies reject both entry points before writes or dispatch', function () use ($app) {
+    $app->register(Illuminate\Bus\BusServiceProvider::class);
+    class_alias(Illuminate\Support\Facades\Log::class, 'Log');
+    Illuminate\Support\Facades\Bus::fake();
+    Illuminate\Support\Facades\Gate::policy(Customer::class, App\Policies\CustomerPolicy::class);
+    $user = new class extends App\Models\User {
+        public array $permissionsForTest = [];
+        public function can($abilities, $arguments = []) { return in_array($abilities, $this->permissionsForTest, true); }
+    };
+    $user->id = 7;
+    auth()->setUser($user);
+    DB::table('customers')->insert(['id' => 777, 'name' => 'Bulk fixture', 'email' => 'bulk@example.invalid']);
+    $direct = $app->make(App\Http\Controllers\CustomerController::class);
+    $progress = new App\Http\Controllers\BulkActionProgressController();
+    try {
+        foreach (['delete', 'activate', 'deactivate', 'blacklist'] as $action) {
+            foreach ([1, 101] as $size) {
+                foreach ([[$direct, 'bulkAction'], [$progress, 'startBulkAction']] as $call) {
+                    $request = new Request(['action' => $action, 'customer_ids' => array_fill(0, $size, 777)]);
+                    $request->headers->set('Accept', 'application/json');
+                    try {
+                        $call($request);
+                        throw new RuntimeException('Denied bulk operation accepted');
+                    } catch (Illuminate\Auth\Access\AuthorizationException $e) {
+                        $handler = new Illuminate\Foundation\Exceptions\Handler($app);
+                        check($handler->render($request, $e)->getStatusCode() === 403, 'Authorization must render 403');
+                    }
+                }
+            }
+        }
+        check(DB::table('customers')->where('id', 777)->exists(), 'Denied delete changed data');
+        check(count(Illuminate\Support\Facades\Bus::dispatched(App\Jobs\BulkCustomerUpdateJob::class)) === 0, 'Denied job dispatched');
+        $user->permissionsForTest = ['update_customer'];
+        $request = new Request(['action' => 'activate', 'customer_ids' => array_fill(0, 101, 777)]);
+        check($progress->startBulkAction($request)->getData(true)['use_polling'], 'Authorized background action failed');
+        check(count(Illuminate\Support\Facades\Bus::dispatched(App\Jobs\BulkCustomerUpdateJob::class)) === 1, 'Authorized job not dispatched');
+        $response = $progress->startBulkAction(new Request(['action' => 'activate', 'customer_ids' => [777]]));
+        check($response->getStatusCode() === 500 && !$response->getData(true)['success'], 'SQL failure reported success');
+        check(DB::transactionLevel() === 0, 'Failure left transaction open');
+        Schema::table('customers', function (Blueprint $t) { $t->string('status')->nullable(); });
+        foreach (['activate' => Customer::STATUS_ACTIVE, 'deactivate' => Customer::STATUS_INACTIVE, 'blacklist' => Customer::STATUS_BLACKLIST] as $action => $status) {
+            $response = $progress->startBulkAction(new Request(['action' => $action, 'customer_ids' => [777, 777]]));
+            check($response->getData(true)['success'] && $response->getData(true)['count'] === 1, 'Actual affected count lost');
+            check(DB::table('customers')->where('id', 777)->value('status') === $status, 'Status mutation failed');
+        }
+        $user->permissionsForTest = ['delete_any_customer'];
+        foreach (['customer_phone_numbers', 'customer_photos'] as $table) {
+            Schema::create($table, function (Blueprint $t) { $t->unsignedBigInteger('customer_id'); });
+            DB::table($table)->insert(['customer_id' => 777]);
+        }
+        $response = $progress->startBulkAction(new Request(['action' => 'delete', 'customer_ids' => [777]]));
+        check($response->getData(true)['success'] && !DB::table('customers')->where('id', 777)->exists(), 'Authorized bulk delete failed');
+        foreach (['customer_phone_numbers', 'customer_photos'] as $table) {
+            check(DB::table($table)->count() === 0, 'Related rows not deleted');
+        }
+    } finally {
+        DB::table('customers')->where('id', 777)->delete();
+        auth()->forgetUser();
+    }
+});
+$test('immediate bulk preserves validation failures and authorization exceptions', function () use ($app) {
+    $stub = new class(new App\Services\CustomerImportExportService()) extends App\Http\Controllers\CustomerController {
+        public bool $deny = false;
+        public function bulkAction(Request $request) {
+            check($request->expectsJson(), 'Immediate caller must request JSON');
+            if ($this->deny) { throw new Illuminate\Auth\Access\AuthorizationException(); }
+            return response()->json(['success' => false, 'errors' => ['customer_ids' => ['invalid']]], 422);
+        }
+    };
+    $app->instance(App\Http\Controllers\CustomerController::class, $stub);
+    $controller = new App\Http\Controllers\BulkActionProgressController();
+    $method = new ReflectionMethod($controller, 'processImmediately');
+    $request = new Request(['action' => 'activate', 'customer_ids' => [1]]);
+    try {
+        $response = $method->invoke($controller, $request, 'fixture');
+        check($response->getStatusCode() === 422 && !$response->getData(true)['success'], 'Validation failure reported success');
+        $stub->deny = true;
+        try {
+            $method->invoke($controller, $request, 'fixture');
+            throw new RuntimeException('Authorization exception swallowed');
+        } catch (Illuminate\Auth\Access\AuthorizationException $e) {
+        }
+    } finally {
+        $app->forgetInstance(App\Http\Controllers\CustomerController::class);
+    }
+});
 DB::table('products')->insert(['id' => 1, 'price' => 100]);
 DB::table('transactions')->insert(['id' => 1, 'customer_id' => 99, 'user_id' => 88, 'booking_transaction_id' => 'PRIVATE-REFERENCE', 'booking_status' => 'booking', 'start_date' => now()->addDay(), 'end_date' => now()->addDays(2), 'note' => 'private@example.invalid']);
 DB::table('detail_transactions')->insert(['transaction_id' => 1, 'product_id' => 1, 'quantity' => 1]);

@@ -236,6 +236,7 @@ class CustomerResource extends Resource
                         ->icon('heroicon-o-check-circle')
                         ->color('success')
                         ->action(function ($records) {
+                            $records->each(fn($record) => \Illuminate\Support\Facades\Gate::authorize('update', $record));
                             $records->each(fn($record) => $record->update(['status' => Customer::STATUS_ACTIVE]));
                             Notification::make()
                                 ->title('Customers Activated')
@@ -248,6 +249,7 @@ class CustomerResource extends Resource
                         ->icon('heroicon-o-pause-circle')
                         ->color('warning')
                         ->action(function ($records) {
+                            $records->each(fn($record) => \Illuminate\Support\Facades\Gate::authorize('update', $record));
                             $records->each(fn($record) => $record->update(['status' => Customer::STATUS_INACTIVE]));
                             Notification::make()
                                 ->title('Customers Deactivated')
@@ -260,6 +262,7 @@ class CustomerResource extends Resource
                         ->icon('heroicon-o-no-symbol')
                         ->color('danger')
                         ->action(function ($records) {
+                            $records->each(fn($record) => \Illuminate\Support\Facades\Gate::authorize('update', $record));
                             $records->each(fn($record) => $record->update(['status' => Customer::STATUS_BLACKLIST]));
                             Notification::make()
                                 ->title('Customers Blacklisted')

@@ -346,6 +346,8 @@ class CustomerController extends Controller
             return redirect()->route('customers.index')
                            ->with('success', $message);
 
+        } catch (\Illuminate\Auth\Access\AuthorizationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             return redirect()->back()
                            ->with('error', 'Terjadi kesalahan saat import: ' . $e->getMessage())
@@ -371,6 +373,8 @@ class CustomerController extends Controller
 
             return response()->download($filePath, $filename)->deleteFileAfterSend();
 
+        } catch (\Illuminate\Auth\Access\AuthorizationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             return redirect()->back()
                            ->with('error', 'Terjadi kesalahan saat export: ' . $e->getMessage());
@@ -388,6 +392,8 @@ class CustomerController extends Controller
 
             return response()->download($filePath, $filename)->deleteFileAfterSend();
 
+        } catch (\Illuminate\Auth\Access\AuthorizationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             return redirect()->back()
                            ->with('error', 'Terjadi kesalahan saat membuat template: ' . $e->getMessage());
@@ -406,7 +412,18 @@ class CustomerController extends Controller
         ]);
 
         if ($validator->fails()) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'errors' => $validator->errors()], 422);
+            }
             return redirect()->back()->withErrors($validator);
+        }
+
+        if ($request->action === 'delete') {
+            \Illuminate\Support\Facades\Gate::authorize('deleteAny', Customer::class);
+        } else {
+            foreach (Customer::whereIn('id', $request->customer_ids)->get() as $customer) {
+                \Illuminate\Support\Facades\Gate::authorize('update', $customer);
+            }
         }
 
         // Track performance
@@ -492,8 +509,14 @@ class CustomerController extends Controller
                 'memory_peak' => round($endMemory / 1024 / 1024, 2) . 'MB'
             ]);
 
+            if ($request->expectsJson()) {
+                return response()->json(['success' => true, 'message' => $message, 'count' => $count]);
+            }
             return redirect()->back()->with('success', $message . " (" . round($executionTime, 1) . "s)");
 
+        } catch (\Illuminate\Auth\Access\AuthorizationException $e) {
+            DB::rollback();
+            throw $e;
         } catch (\Exception $e) {
             DB::rollback();
             \Log::error('Customer bulk action failed', [
@@ -501,6 +524,9 @@ class CustomerController extends Controller
                 'error' => $e->getMessage(),
                 'trace' => $e->getTraceAsString()
             ]);
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'error' => 'Operasi bulk gagal.'], 500);
+            }
             return redirect()->back()->with('error', 'Terjadi kesalahan: ' . $e->getMessage());
         }
     }

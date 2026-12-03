@@ -20,6 +20,14 @@ class BulkActionProgressController extends Controller
             'customer_ids.*' => 'exists:customers,id'
         ]);
 
+        if ($request->action === 'delete') {
+            \Illuminate\Support\Facades\Gate::authorize('deleteAny', \App\Models\Customer::class);
+        } else {
+            foreach (\App\Models\Customer::whereIn('id', $request->customer_ids)->get() as $customer) {
+                \Illuminate\Support\Facades\Gate::authorize('update', $customer);
+            }
+        }
+
         // Generate unique job ID
         $jobId = Str::uuid()->toString();
         
@@ -56,7 +64,7 @@ class BulkActionProgressController extends Controller
 
         $progress = Cache::get("bulk_job_progress_{$request->job_id}");
         
-        if (!$progress) {
+        if (!$progress || !auth()->id() || (string) ($progress['user_id'] ?? '') !== (string) auth()->id()) {
             return response()->json([
                 'error' => 'Job not found or expired'
             ], 404);
@@ -74,10 +82,11 @@ class BulkActionProgressController extends Controller
             $startTime = microtime(true);
             
             // Use the existing optimized CustomerController logic for immediate processing
-            $controller = new \App\Http\Controllers\CustomerController();
+            $controller = app(\App\Http\Controllers\CustomerController::class);
             
             // Mock the bulk action request
             $bulkRequest = new Request();
+            $bulkRequest->headers->set('Accept', 'application/json');
             $bulkRequest->merge([
                 'action' => $request->action,
                 'customer_ids' => $request->customer_ids
@@ -85,7 +94,10 @@ class BulkActionProgressController extends Controller
             
             // This will use the optimized chunked processing we just implemented
             $result = $controller->bulkAction($bulkRequest);
-            
+            if (!$result->isSuccessful() || ($result->getData(true)['success'] ?? false) !== true) {
+                return $result;
+            }
+
             $executionTime = microtime(true) - $startTime;
             
             return response()->json([
@@ -93,9 +105,11 @@ class BulkActionProgressController extends Controller
                 'message' => 'Operation completed immediately',
                 'success' => true,
                 'execution_time' => round($executionTime, 2),
-                'count' => count($request->customer_ids)
+                'count' => $result->getData(true)['count']
             ]);
-            
+
+        } catch (\Illuminate\Auth\Access\AuthorizationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             return response()->json([
                 'job_id' => $jobId,

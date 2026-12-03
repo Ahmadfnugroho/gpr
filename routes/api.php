@@ -63,8 +63,8 @@ Route::middleware(['throttle:120,1'])->group(function () {
     });
 });
 
-// The browser key identifies the public client, not an administrator.
-Route::middleware(['api_key', 'throttle:60,1'])->group(function () {
+// Anonymized availability and guest booking are public, rate-limited endpoints.
+Route::middleware(['throttle:60,1'])->group(function () {
     Route::get('/transactions', [TransactionController::class, 'index']);
     Route::post('/transaction', [TransactionController::class, 'store']);
 });
