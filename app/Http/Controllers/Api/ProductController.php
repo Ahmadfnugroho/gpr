@@ -24,6 +24,8 @@ class ProductController extends Controller
         $request->validate([
             'start_date' => 'nullable|date|date_format:Y-m-d',
             'end_date' => 'nullable|date|date_format:Y-m-d|after_or_equal:start_date',
+            'price_min' => 'nullable|numeric|min:0',
+            'price_max' => 'nullable|numeric|min:0',
         ]);
 
         $startDate = $request->input('start_date');
@@ -76,6 +78,13 @@ class ProductController extends Controller
             $query->where('name', 'like', "%$search%");
         }
 
+
+        if ($request->filled('price_min')) {
+            $query->where('price', '>=', $request->query('price_min'));
+        }
+        if ($request->filled('price_max')) {
+            $query->where('price', '<=', $request->query('price_max'));
+        }
 
         // Kategori (multi)
         if ($categories = $request->query('category')) {
