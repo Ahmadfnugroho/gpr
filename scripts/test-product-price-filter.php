@@ -29,7 +29,7 @@ $app->boot();
 Schema::create('products', function (Blueprint $table) {
     $table->id();
     $table->string('name');
-    $table->decimal('price', 12, 2);
+    $table->unsignedInteger('price');
     $table->integer('category_id');
     $table->integer('brand_id');
     $table->integer('sub_category_id')->nullable();
@@ -72,8 +72,15 @@ foreach ([0, 30000, 50000, 99999, 100000, 200000, 300000, 300001] as $price) {
         }
     }
 }
-DB::table('products')->insert($fixtures);
-$passed = 0;
+DB::table('products')->insert(array_map(function ($row) {
+    $product = new App\Models\Product(['price' => $row['price']]);
+    return array_replace($row, ['price' => $product->getAttributes()['price']]);
+}, $fixtures));
+$representative = App\Models\Product::where('price', 20000000)->firstOrFail();
+if ($representative->price !== 200000.0) {
+    throw new RuntimeException('Storage 20000000 must expose price 200000');
+}
+$passed = 1;
 $cases = [
     'unfiltered' => [],
     'lower inclusive' => ['price_min' => '100000'],
@@ -90,6 +97,17 @@ foreach ($cases as $name => $bounds) {
         $app->instance('request', $request);
         $result = (new ProductController())->index($request)->resource;
         $actual = $result->getCollection()->pluck('id')->all();
+        if ($name === 'both inclusive' && $filters === []) {
+            if ($result->total() !== 27 || !in_array($representative->id, $actual, true)) {
+                throw new RuntimeException('100000-300000 must include the product priced 200000 and both boundaries');
+            }
+            foreach ($result->getCollection() as $product) {
+                $resource = new App\Http\Resources\Api\ProductResource($product);
+                if ($resource->price < 100000 || $resource->price > 300000) {
+                    throw new RuntimeException('Resource price outside requested bounds');
+                }
+            }
+        }
         $expected = array_column(array_filter($fixtures, function ($row) use ($bounds, $filters) {
             if (isset($bounds['price_min']) && $bounds['price_min'] !== '' && $row['price'] < $bounds['price_min']) return false;
             if (isset($bounds['price_max']) && $bounds['price_max'] !== '' && $row['price'] > $bounds['price_max']) return false;

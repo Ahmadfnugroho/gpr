@@ -80,10 +80,10 @@ class ProductController extends Controller
 
 
         if ($request->filled('price_min')) {
-            $query->where('price', '>=', $request->query('price_min'));
+            $query->where('price', '>=', $request->query('price_min') * 100);
         }
         if ($request->filled('price_max')) {
-            $query->where('price', '<=', $request->query('price_max'));
+            $query->where('price', '<=', $request->query('price_max') * 100);
         }
 
         // Kategori (multi)
