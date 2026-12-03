@@ -47,7 +47,7 @@ class TransactionNotification extends Notification
 
         [$subject, $intro] = $this->buildSubjectAndIntro($transactionId, $status, $this->eventType, $notifiable->name);
 
-        $invoiceUrl = url("/pdf/{$t->id}");
+        $invoiceUrl = \Illuminate\Support\Facades\URL::temporarySignedRoute('customer.invoice', now()->addDays(7), ['order' => $t->id]);
 
         $mail = (new MailMessage)
             ->subject($subject)

@@ -18,9 +18,11 @@ Route::post('/', [SessionController::class, 'login']);
 Route::get('/forgot-password', [SessionController::class, 'showForgotPasswordForm'])->name('forgot.password');
 Route::post('/forgot-password', [SessionController::class, 'resetPassword'])->middleware('throttle:5,1')->name('reset.password');
 
-Route::get('pdf/{order}', PdfController::class)->name('pdf');
-Route::get('/auth/google/callback', [GoogleSheetSyncController::class, 'handleCallback'])->name('google.callback');
-Route::get('/sync', [GoogleSheetSyncController::class, 'sync'])->name('sync');
+Route::get('pdf/{order}', PdfController::class)->middleware(['auth', 'can:view_transaction'])->name('pdf');
+// Bearer access to one invoice, issued only in customer notifications.
+Route::get('customer-invoices/{order}', PdfController::class)->middleware('signed')->name('customer.invoice');
+Route::post('/sync', [GoogleSheetSyncController::class, 'sync'])
+    ->middleware(['auth', 'can:create_customer', 'can:update_customer'])->name('sync');
 
 // Registration Routes
 Route::get('/register', [RegistrationController::class, 'showForm'])->name('registration.form');

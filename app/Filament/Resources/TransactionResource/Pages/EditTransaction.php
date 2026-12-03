@@ -13,6 +13,8 @@ class EditTransaction extends EditRecord
     
     protected static string $resource = TransactionResource::class;
 
+    protected ?bool $hasDatabaseTransactions = true;
+
     protected function getHeaderActions(): array
     {
         return [

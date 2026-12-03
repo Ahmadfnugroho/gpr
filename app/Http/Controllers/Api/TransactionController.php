@@ -32,12 +32,19 @@ class TransactionController extends Controller
 
         $bookingStatus = 'booking';
 
-        $customer = Customer::firstOrCreate(
-            ['email' => $validatedData['email']],
-            ['name' => $validatedData['name']]
-        );
+        $transaction = DB::transaction(function () use ($validatedData, $product, $duration, $bookingStatus) {
+            $product = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
+            if (!is_finite((float) $product->price) || (float) $product->price <= 0) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'product_id' => 'Harga produk belum tersedia. Hubungi admin.',
+                ]);
+            }
 
-        $transaction = DB::transaction(function () use ($validatedData, $customer, $product, $duration, $bookingStatus) {
+            $customer = Customer::firstOrCreate(
+                ['email' => $validatedData['email']],
+                ['name' => $validatedData['name']]
+            );
+
             $transaction = Transaction::create([
                 'customer_id' => $customer->id,
                 'booking_status' => $bookingStatus,
@@ -59,9 +66,6 @@ class TransactionController extends Controller
                 'price' => $product->price,
             ]);
 
-            // The created event notifies the customer, which loads
-            // detailTransactions while it is still empty. Drop that cached
-            // relation or calculateGrandTotal() sums nothing and stores 0.
             $transaction->unsetRelation('detailTransactions');
             $transaction->grand_total = $transaction->calculateGrandTotal();
             $transaction->save();
@@ -139,21 +143,11 @@ class TransactionController extends Controller
         $query = Transaction::query()
             ->select([
                 'id',
-                'booking_transaction_id',
                 'start_date',
                 'end_date',
                 'booking_status',
-                'customer_id',
-                'user_id',
-                'created_at',
-                'updated_at'
             ])
-            ->with([
-                'customer:id,name,email',
-                'user:id,name,email',
-                'detailTransactions.product:id,name',
-                'detailTransactions.bundling:id,name',
-            ]);
+            ->with('detailTransactions:id,transaction_id,product_id,bundling_id,quantity');
 
         // Filter by status
         $status = $request->get('status', 'active');
@@ -197,21 +191,15 @@ class TransactionController extends Controller
                     'product_id' => $detail->product_id,
                     'bundling_id' => $detail->bundling_id,
                     'quantity' => $detail->quantity,
-                    'product_name' => $detail->product?->name,
-                    'bundling_name' => $detail->bundling?->name,
                 ];
             });
 
             return [
                 'id' => $transaction->id,
-                'booking_transaction_id' => $transaction->booking_transaction_id,
                 'start_date' => $transaction->start_date,
                 'end_date' => $transaction->end_date,
                 'booking_status' => $transaction->booking_status,
-                'customer_name' => $transaction->customer?->name ?? ($transaction->user?->name ?? 'N/A'),
-                'customer_email' => $transaction->customer?->email ?? ($transaction->user?->email ?? 'N/A'),
                 'details' => $details,
-                'details_count' => $details->count()
             ];
         });
     }

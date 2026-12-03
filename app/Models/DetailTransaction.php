@@ -165,7 +165,9 @@ class DetailTransaction extends Model
                                                 });
                                         });
                                 })
-                                ->limit($detail->quantity) // Gunakan limit daripada take untuk optimasi
+                                ->orderBy('id')
+                                ->lockForUpdate()
+                                ->limit($detail->quantity)
                                 ->get();
 
                             if ($availableItems->count() < $detail->quantity) {
@@ -278,6 +280,9 @@ class DetailTransaction extends Model
                                                     });
                                             });
                                     })
+                                    ->whereNotIn('id', $allProductItemIds)
+                                    ->orderBy('id')
+                                    ->lockForUpdate()
                                     ->limit($requiredQuantity)
                                     ->get();
 

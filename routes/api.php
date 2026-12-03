@@ -10,7 +10,6 @@ use App\Http\Controllers\Api\TransactionController;
 use App\Http\Controllers\Api\AdvancedSearchController;
 use App\Http\Controllers\Api\AvailabilityController;
 use App\Http\Controllers\Api\ClusterStatusController;
-use App\Http\Controllers\Admin\WhatsAppController;
 use App\Http\Controllers\GoogleSheetSyncController;
 use App\Http\Controllers\TransactionCheckController;
 use Illuminate\Http\Request;
@@ -27,19 +26,6 @@ Route::prefix('regions')->group(function () {
     Route::get('/districts/{regencyId}', [RegionController::class, 'getDistricts']);
     Route::get('/villages/{districtId}', [RegionController::class, 'getVillages']);
 });
-
-// WhatsApp API Routes
-Route::prefix('server')->group(function () {
-    Route::post('/stop', [WhatsAppController::class, 'stopServer']);
-});
-
-Route::prefix('sessions')->group(function () {
-    Route::post('/{session}/restart', [WhatsAppController::class, 'restartSession']);
-    Route::post('/{session}/logout', [WhatsAppController::class, 'logoutSession']);
-    Route::post('/{session}/start', [WhatsAppController::class, 'startSession']);
-});
-
-Route::post('/sendText', [WhatsAppController::class, 'sendTestMessage']);
 
 // Public API Routes (no authentication required)
 Route::middleware(['throttle:120,1'])->group(function () {
@@ -77,43 +63,22 @@ Route::middleware(['throttle:120,1'])->group(function () {
     });
 });
 
-// Protected API Routes (require API key)
+// The browser key identifies the public client, not an administrator.
 Route::middleware(['api_key', 'throttle:60,1'])->group(function () {
-    // Write operations require authentication
-    Route::post('/categories', [CategoryController::class, 'store']);
-    Route::put('/categories/{category}', [CategoryController::class, 'update']);
-    Route::delete('/categories/{category}', [CategoryController::class, 'destroy']);
-    
-    Route::post('/brands', [BrandController::class, 'store']);
-    Route::put('/brands/{brand}', [BrandController::class, 'update']);
-    Route::delete('/brands/{brand}', [BrandController::class, 'destroy']);
-    
-    Route::post('/products', [ProductController::class, 'store']);
-    Route::put('/products/{product}', [ProductController::class, 'update']);
-    Route::delete('/products/{product}', [ProductController::class, 'destroy']);
-    
-    Route::post('/bundlings', [\App\Http\Controllers\Api\BundlingController::class, 'store']);
-    Route::put('/bundlings/{bundling}', [\App\Http\Controllers\Api\BundlingController::class, 'update']);
-    Route::delete('/bundlings/{bundling}', [\App\Http\Controllers\Api\BundlingController::class, 'destroy']);
-    
-    Route::post('/sub-categories', [SubCategoryController::class, 'store']);
-    Route::put('/sub-categories/{sub_category}', [SubCategoryController::class, 'update']);
-    Route::delete('/sub-categories/{sub_category}', [SubCategoryController::class, 'destroy']);
-    
-    // Sync and transaction operations
-    Route::post('/google-sheet-sync', [GoogleSheetSyncController::class, 'sync']);
-    Route::get('/google-sheet-export', [GoogleSheetSyncController::class, 'export']);
-    Route::apiResource('/transactions-check', TransactionCheckController::class);
     Route::get('/transactions', [TransactionController::class, 'index']);
     Route::post('/transaction', [TransactionController::class, 'store']);
-    Route::post('/check-transaction', [TransactionController::class, 'DetailTransaction']);
-
-    Route::get('/cluster/status', ClusterStatusController::class)->middleware('throttle:30,1');
 });
 
-// Import Status API Routes (for checking async import progress)
-Route::prefix('import')->middleware(['api_key', 'throttle:30,1'])->group(function () {
-    Route::get('status/{importId}', [ImportStatusController::class, 'getStatus']);
-    Route::get('results/{importId}', [ImportStatusController::class, 'getResults']);
-    Route::get('queue-status', [ImportStatusController::class, 'checkQueueStatus']);
+Route::middleware(['auth:sanctum', 'throttle:30,1'])->group(function () {
+    Route::post('/bundlings', [\App\Http\Controllers\Api\BundlingController::class, 'store'])->middleware('can:create_bundling::availability');
+    Route::put('/bundlings/{bundling}', [\App\Http\Controllers\Api\BundlingController::class, 'update'])->middleware('can:update_bundling::availability');
+    Route::delete('/bundlings/{bundling}', [\App\Http\Controllers\Api\BundlingController::class, 'destroy'])->middleware('can:delete_bundling::availability');
+    Route::post('/google-sheet-sync', [GoogleSheetSyncController::class, 'sync'])->middleware(['can:create_customer', 'can:update_customer']);
+    Route::get('/transactions-check', [TransactionCheckController::class, 'index'])->middleware('can:view_any_transaction');
+    Route::get('/cluster/status', ClusterStatusController::class);
+    Route::prefix('import')->middleware('can:create_customer')->group(function () {
+        Route::get('status/{importId}', [ImportStatusController::class, 'getStatus']);
+        Route::get('results/{importId}', [ImportStatusController::class, 'getResults']);
+        Route::get('queue-status', [ImportStatusController::class, 'checkQueueStatus']);
+    });
 });

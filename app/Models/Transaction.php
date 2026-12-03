@@ -115,18 +115,28 @@ class Transaction extends Model
         });
 
 
-        // Event listeners for notifications
         static::created(function ($transaction) {
-            // Send notification after transaction is created
-            if ($transaction->customer) {
-                $transaction->customer->notify(new TransactionNotification($transaction, 'created'));
-            }
+            $transaction->getConnection()->afterCommit(function () use ($transaction) {
+                try {
+                    $transaction->load(['customer', 'detailTransactions']);
+                    $transaction->customer?->notify(new TransactionNotification($transaction, 'created'));
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::error('Transaction notification failed after commit', ['transaction_id' => $transaction->id]);
+                }
+            });
         });
 
         static::updated(function ($transaction) {
-            // Send notification only if booking_status changed
-            if ($transaction->wasChanged('booking_status') && $transaction->customer) {
-                $transaction->customer->notify(new TransactionNotification($transaction, 'updated'));
+            if ($transaction->wasChanged('booking_status')) {
+                $transaction = clone $transaction;
+                $transaction->getConnection()->afterCommit(function () use ($transaction) {
+                    try {
+                        $transaction->load(['customer', 'detailTransactions']);
+                        $transaction->customer?->notify(new TransactionNotification($transaction, 'updated'));
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::error('Transaction notification failed after commit', ['transaction_id' => $transaction->id]);
+                    }
+                });
             }
         });
     }

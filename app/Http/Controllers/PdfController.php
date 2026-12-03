@@ -61,7 +61,7 @@ class PdfController extends Controller
         } catch (\Exception $e) {
             // Log error untuk debugging
 
-            abort(500, 'Error generating PDF: ' . $e->getMessage());
+            abort(500, 'Error generating PDF');
         }
     }
 }

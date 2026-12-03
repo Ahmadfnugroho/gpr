@@ -101,17 +101,17 @@ class WAHAService
                     }
                 }
 
-                Log::error($errorMessage, [
+                // Provider errors can echo the message, including bearer invoice links.
+                Log::error('Failed to send WhatsApp message', [
                     'to' => $formattedTo,
                     'session' => $session,
-                    'status' => $response->status(),
-                    'error' => $response->body()
+                    'status' => $response->status()
                 ]);
 
-                return ['success' => false, 'message' => $errorMessage, 'status' => $response->status()];
+                return ['success' => false, 'message' => 'Failed to send WhatsApp message', 'status' => $response->status()];
             }
         } catch (\Exception $e) {
-            $errorMessage = 'Exception sending WhatsApp message: ' . $e->getMessage();
+            $errorMessage = 'Exception sending WhatsApp message';
             Log::error($errorMessage, [
                 'to' => $to,
                 'session' => $sessionName ?: $this->session
@@ -300,7 +300,7 @@ class WAHAService
                 $message .= "• Tanggal: {$startDate} - {$endDate}\n";
                 $message .= "• Total: *Rp {$total}*\n\n";
                 $message .= "💰 Silakan lakukan pembayaran segera.\n\n";
-                $message .= "🧾 Lihat invoice: " . url("/pdf/{$transaction->id}") . "\n\n";
+                $message .= "🧾 Lihat invoice: " . \Illuminate\Support\Facades\URL::temporarySignedRoute('customer.invoice', now()->addDays(7), ['order' => $transaction->id]) . "\n\n";
                 $message .= "Terima kasih telah menggunakan layanan Global Photo Rental! 📸";
             } elseif ($status === 'paid') {
                 $message = "✅ *Transaksi Lunas*\n\n";

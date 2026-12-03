@@ -325,11 +325,9 @@ class AvailabilityService
         return $transactions->map(function ($transaction) {
             return [
                 'id' => $transaction->id,
-                'booking_transaction_id' => $transaction->booking_transaction_id,
                 'start_date' => $transaction->start_date,
                 'end_date' => $transaction->end_date,
                 'booking_status' => $transaction->booking_status,
-                'customer_name' => $transaction->customer?->name ?? 'Unknown',
                 'details_count' => $transaction->detailTransactions->count(),
             ];
         })->toArray();
