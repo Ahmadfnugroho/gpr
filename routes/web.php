@@ -55,7 +55,7 @@ Route::get('/admin-login', function () {
 
 // Customer Management Routes
 Route::prefix('customers')->name('customers.')->middleware('auth')->group(function () {
-    Route::get('/', [CustomerController::class, 'index'])->name('index');
+    Route::get('/', [CustomerController::class, 'index'])->middleware('can:viewAny,App\Models\Customer')->name('index');
     Route::get('/create', [CustomerController::class, 'create'])->name('create');
     Route::post('/', [CustomerController::class, 'store'])->name('store');
     // Import/Export routes must precede the customer wildcard route.
@@ -63,7 +63,7 @@ Route::prefix('customers')->name('customers.')->middleware('auth')->group(functi
     Route::get('/import/form', [CustomerController::class, 'importForm'])->name('import.form');
     Route::post('/import', [CustomerController::class, 'import'])->name('import');
     Route::get('/import/template', [CustomerController::class, 'downloadTemplate'])->name('import.template');
-    Route::get('/{customer}', [CustomerController::class, 'show'])->name('show');
+    Route::get('/{customer}', [CustomerController::class, 'show'])->middleware('can:view,customer')->name('show');
     Route::get('/{customer}/edit', [CustomerController::class, 'edit'])->name('edit');
     Route::put('/{customer}', [CustomerController::class, 'update'])->name('update');
     Route::delete('/{customer}', [CustomerController::class, 'destroy'])->name('destroy');

@@ -82,7 +82,7 @@ class CustomerImportExportService
         foreach ($rows as $number => $row) {
             try {
                 $data = $this->validateRow($row);
-                $importer = new SynchronousCustomerImporter(new Import(), array_combine($headers, $headers), ['update_existing' => $updateExisting]);
+                $importer = new SynchronousCustomerImporter(new Import(), array_combine($headers, $headers), ['updateExisting' => $updateExisting]);
                 DB::transaction(fn () => $importer($data));
                 $results[$importer->updated ? 'updated' : 'success']++;
             } catch (ValidationException $e) {
@@ -184,7 +184,7 @@ class SynchronousCustomerImporter extends CustomerImporter
     {
         $record = parent::resolveRecord();
         if ($record->exists) {
-            if (!$this->options['update_existing']) {
+            if (!$this->options['updateExisting']) {
                 throw ValidationException::withMessages(['customer' => 'Pelanggan sudah ada; pembaruan tidak diaktifkan.']);
             }
             Gate::authorize('update', $record);

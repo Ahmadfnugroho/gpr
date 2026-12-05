@@ -3,6 +3,7 @@
 namespace App\Filament\Imports;
 
 use App\Models\Customer;
+use Filament\Actions\Imports\Exceptions\RowImportFailedException;
 use Filament\Actions\Imports\ImportColumn;
 use Filament\Actions\Imports\Importer;
 use Filament\Actions\Imports\Models\Import;
@@ -73,6 +74,15 @@ class CustomerImporter extends Importer
         ];
     }
 
+    public static function getOptionsFormComponents(): array
+    {
+        return [
+            \Filament\Forms\Components\Checkbox::make('updateExisting')
+                ->label('Update existing customers')
+                ->default(false),
+        ];
+    }
+
     public function resolveRecord(): ?Customer
     {
         // Check if customer exists by email or primary phone number
@@ -88,8 +98,10 @@ class CustomerImporter extends Importer
             })->first();
         }
 
-        // For now, always return existing customer or create new one
-        // TODO: Add proper duplicate handling UI option in future
+        if ($existingCustomer && ! ($this->options['updateExisting'] ?? false)) {
+            throw new RowImportFailedException('Customer sudah ada. Aktifkan update existing untuk memperbarui data.');
+        }
+
         return $existingCustomer ?? new Customer();
     }
 
