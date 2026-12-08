@@ -46,6 +46,11 @@ class CustomerResource extends Resource
     protected static ?string $navigationLabel = 'Customers';
     protected static ?int $navigationSort = 10;
 
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->with('customerPhoneNumbers');
+    }
+
     public static function form(Form $form): Form
     {
         return $form
