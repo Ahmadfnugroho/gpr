@@ -2,15 +2,16 @@
 
 namespace App\Services;
 
-use App\Filament\Imports\UserImporter;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Maatwebsite\Excel\Facades\Excel;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\WithStyles;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 class UserImportExportService
@@ -32,20 +33,57 @@ class UserImportExportService
                 throw new \Exception('File type not supported. Please use Excel (.xls, .xlsx) or CSV files.');
             }
 
-            // Create importer instance
-            $importer = new UserImporter();
+            $reader = IOFactory::createReaderForFile($file->getRealPath());
+            $reader->setReadDataOnly(true);
+            $spreadsheet = $reader->load($file->getRealPath());
+            $rows = $spreadsheet->getSheet(0)->toArray(null, false, false, false);
+            $spreadsheet->disconnectWorksheets();
 
-            // Import the file
-            Excel::import($importer, $file);
+            $headers = array_map(fn ($v) => trim((string) $v), array_shift($rows) ?? []);
+            if (!in_array('name', $headers) || !in_array('email', $headers)) {
+                throw new \Exception('Missing required columns: name, email.');
+            }
 
-            // Get import results - return basic success structure
-            return [
-                'total' => 1,
-                'success' => 1,
-                'failed' => 0,
-                'updated' => $updateExisting ? 1 : 0,
-                'errors' => []
-            ];
+            $results = ['total' => 0, 'success' => 0, 'updated' => 0, 'failed' => 0, 'errors' => []];
+            foreach ($rows as $i => $row) {
+                $data = array_combine($headers, array_pad($row, count($headers), null));
+                $data['name'] = trim((string) ($data['name'] ?? ''));
+                $data['email'] = trim((string) ($data['email'] ?? ''));
+
+                if ($data['name'] === '' || $data['email'] === '') {
+                    continue;
+                }
+                $results['total']++;
+
+                if (!filter_var($data['email'], FILTER_VALIDATE_EMAIL)) {
+                    $results['failed']++;
+                    $results['errors'][] = "Baris " . ($i + 2) . ": email tidak valid.";
+                    continue;
+                }
+
+                $user = User::where('email', $data['email'])->first();
+                if ($user && !$updateExisting) {
+                    $results['failed']++;
+                    $results['errors'][] = "Baris " . ($i + 2) . ": email sudah ada.";
+                    continue;
+                }
+
+                $user ??= new User();
+                $user->name = $data['name'];
+                $user->email = $data['email'];
+                if (!empty($data['password'])) {
+                    $user->password = Hash::make((string) $data['password']);
+                }
+                $user->save();
+
+                if ($user->wasRecentlyCreated) {
+                    $results['success']++;
+                } else {
+                    $results['updated']++;
+                }
+            }
+
+            return $results;
 
         } catch (\Exception $e) {
             return [
@@ -90,16 +128,21 @@ class UserImportExportService
     public function validateFileStructure(UploadedFile $file): array
     {
         try {
-            $data = Excel::toArray(new UserImporter(), $file);
-            
-            if (empty($data) || empty($data[0])) {
+            $reader = IOFactory::createReaderForFile($file->getRealPath());
+            $reader->setReadDataOnly(true);
+            $spreadsheet = $reader->load($file->getRealPath());
+            $rows = $spreadsheet->getSheet(0)->toArray(null, false, false, false);
+            $spreadsheet->disconnectWorksheets();
+
+            $headers = array_map(fn ($v) => trim((string) $v), array_shift($rows) ?? []);
+
+            if (empty($headers)) {
                 return [
                     'valid' => false,
                     'errors' => ['File is empty or corrupted']
                 ];
             }
 
-            $headers = array_keys($data[0][0] ?? []);
             $expectedHeaders = ['name', 'email', 'password']; // Define expected headers
             $missingHeaders = array_diff($expectedHeaders, $headers);
 
@@ -115,7 +158,7 @@ class UserImportExportService
 
             return [
                 'valid' => true,
-                'total_rows' => count($data[0]) - 1, // -1 for header
+                'total_rows' => count($rows),
                 'headers' => $headers
             ];
 
