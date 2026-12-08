@@ -3,41 +3,13 @@
 namespace App\Notifications;
 
 use Illuminate\Auth\Notifications\VerifyEmail;
-use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
-use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\URL;
-use Illuminate\Support\Facades\Log;
 
-class VerifyEmailNotification extends VerifyEmail implements ShouldQueue
+class VerifyEmailNotification extends VerifyEmail
 {
-    use Queueable, SerializesModels;
-    
-    /**
-     * The number of times the job may be attempted.
-     *
-     * @var int
-     */
-    public $tries = 3;
-    
-    /**
-     * The maximum number of seconds the job can run.
-     *
-     * @var int
-     */
-    public $timeout = 60;
-    
-    /**
-     * Create a new notification instance.
-     */
-    public function __construct()
-    {
-        // Small delay to ensure transaction is committed
-        $this->delay(now()->addSeconds(5));
-    }
 
     /**
      * Get the mail representation of the notification.
@@ -70,19 +42,5 @@ class VerifyEmailNotification extends VerifyEmail implements ShouldQueue
                 'hash' => sha1($notifiable->getEmailForVerification()),
             ]
         );
-    }
-    
-    /**
-     * Handle a job failure.
-     *
-     * @param  \Throwable  $exception
-     * @return void
-     */
-    public function failed(\Throwable $exception): void
-    {
-        Log::error('Email verification notification failed', [
-            'exception' => $exception->getMessage(),
-            'trace' => $exception->getTraceAsString(),
-        ]);
     }
 }
