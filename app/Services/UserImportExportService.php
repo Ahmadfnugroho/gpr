@@ -245,20 +245,19 @@ class UserImportTemplate implements FromCollection, WithHeadings, WithStyles
                 'John Admin',
                 'admin@example.com',
                 'password123',
-                'admin',
             ]
         ]);
     }
 
     public function headings(): array
     {
-        return ['name', 'email']; // Define expected headers
+        return ['name', 'email', 'password'];
     }
 
     public function styles(Worksheet $sheet)
     {
         // Set header row style
-        $sheet->getStyle('A1:D1')->applyFromArray([
+        $sheet->getStyle('A1:C1')->applyFromArray([
             'font' => [
                 'bold' => true,
                 'color' => ['rgb' => 'FFFFFF']
@@ -268,34 +267,20 @@ class UserImportTemplate implements FromCollection, WithHeadings, WithStyles
                 'startColor' => ['rgb' => '4CAF50']
             ]
         ]);
-     
+
         // Set sample data row style
-        $sheet->getStyle('A2:D2')->applyFromArray([
+        $sheet->getStyle('A2:C2')->applyFromArray([
             'fill' => [
                 'fillType' => 'solid',
                 'startColor' => ['rgb' => 'E8F5E8']
             ]
         ]);
-     
+
         // Auto-size columns
-        foreach (range('A', 'D') as $column) {
+        foreach (range('A', 'C') as $column) {
             $sheet->getColumnDimension($column)->setAutoSize(true);
         }
-     
-        // Add data validation for roles column (D)
-        $validation = $sheet->getCell('D2')->getDataValidation();
-        $validation->setType(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST);
-        $validation->setErrorStyle(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::STYLE_INFORMATION);
-        $validation->setAllowBlank(false);
-        $validation->setShowInputMessage(true);
-        $validation->setShowErrorMessage(true);
-        $validation->setShowDropDown(true);
-        $validation->setErrorTitle('Input error');
-        $validation->setError('Value is not in list.');
-        $validation->setPromptTitle('Pick from list');
-        $validation->setPrompt('Please pick a value from the drop-down list.');
-        $validation->setFormula1('"super_admin,admin,staff,panel_user"');
-     
+
         return [];
     }
 }
